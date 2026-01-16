@@ -1,5 +1,8 @@
 from __future__ import annotations
-
+import numpy as np
+import cv2
+from io import BytesIO
+from pyzbar.pyzbar import decode as zbar_decode
 import asyncio
 import json
 import logging
@@ -194,6 +197,72 @@ async def fetch_food_kcal_per_100g(query: str) -> Optional[dict[str, Any]]:
     return None
 
 
+async def fetch_food_by_barcode(barcode: str) -> dict | None:
+    url = f"https://ru.openfoodfacts.org/api/v0/product/{barcode}.json"
+    async with aiohttp.ClientSession() as session:
+        async with session.get(url, timeout=15) as r:
+            if r.status != 200:
+                return None
+            data = await r.json()
+
+    if not data or data.get("status") != 1:
+        return None
+
+    product = data.get("product", {}) or {}
+    nutr = product.get("nutriments", {}) or {}
+
+    kcal100 = nutr.get("energy-kcal_100g")
+    if kcal100 is None:
+        return None
+
+    try:
+        kcal100 = float(kcal100)
+    except (TypeError, ValueError):
+        return None
+
+    name = product.get("product_name_ru") or product.get("product_name") or "Продукт"
+    brand = product.get("brands")
+
+    return {"name": name, "kcal_per_100g": kcal100, "brand": brand}
+
+
+def decode_barcode_from_image_bytes(img_bytes: bytes) -> str | None:
+    arr = np.frombuffer(img_bytes, dtype=np.uint8)
+    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if img is None:
+        return None
+
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    found = zbar_decode(gray)
+    if not found:
+        return None
+
+    # Берём первый найденный код
+    code = found[0].data.decode("utf-8", errors="ignore").strip()
+    return code or None
+
+
+async def _go_to_grams_state(msg: Message, state: FSMContext, info: dict):
+    """
+    Общий кусок логики "после получения info":
+    сохраняем в FSM и спрашиваем граммы.
+    """
+    await state.clear()
+    await state.set_state(FoodFSM.grams)
+    await state.update_data(food_info=info)
+
+    name = info["name"]
+    kcal100 = info["kcal_per_100g"]
+    brand = info.get("brand")
+    brand_txt = f" ({brand})" if brand else ""
+
+    await msg.answer(
+        f"🍽 Нашёл: {name}{brand_txt}\n"
+        f"Калорийность: {kcal100} ккал на 100 г.\n\n"
+        f"Сколько грамм вы съели? (например: 150)"
+    )
+
+
 class ProfileFSM(StatesGroup):
     weight = State()
     height = State()
@@ -204,6 +273,7 @@ class ProfileFSM(StatesGroup):
 
 
 class FoodFSM(StatesGroup):
+    picture_or_text = State()
     grams = State()
 
 
@@ -407,29 +477,69 @@ async def cmd_log_food(msg: Message, command: CommandObject, state: FSMContext):
     if prof is None:
         return
 
-    if not command.args:
-        await msg.answer("Использование: /log_food <название продукта>\nНапример: /log_food банан")
-        return
-
-    query = command.args.strip()
-    info = await fetch_food_kcal_per_100g(query)
-    if not info:
-        await msg.answer("Не смог найти калорийность. Попробуйте другой запрос (лучше на английском или бренд).")
-        return
-
+    # Переводим в состояние "ждём текст или фото"
     await state.clear()
-    await state.set_state(FoodFSM.grams)
-    await state.update_data(food_info=info)
+    await state.set_state(FoodFSM.picture_or_text)
 
-    name = info["name"]
-    kcal100 = info["kcal_per_100g"]
-    brand = info.get("brand")
-    brand_txt = f" ({brand})" if brand else ""
     await msg.answer(
-        f"🍽 Нашёл: {name}{brand_txt}\n"
-        f"Калорийность: {kcal100} ккал на 100 г.\n\n"
-        f"Сколько грамм вы съели? (например: 150)"
+        "Отправьте:\n"
+        "• *название еды* текстом (например: `банан`)\n"
+        "или\n"
+        "• *картинку*, где хорошо виден *штрих-код*.\n\n"
+        "Я найду продукт и потом спрошу, сколько грамм вы съели.",
+        parse_mode="Markdown",
     )
+
+
+@dp.message(FoodFSM.picture_or_text)
+async def st_food_name_or_barcode(msg: Message, state: FSMContext):
+    prof = await _require_profile(msg)
+    if prof is None:
+        await state.clear()
+        return
+
+    if msg.text and msg.text.strip():
+        query = msg.text.strip()
+        info = await fetch_food_kcal_per_100g(query)
+        if not info:
+            await msg.answer(
+                "Не смог найти калорийность. Попробуйте другой запрос "
+                "(лучше на английском или бренд), или пришлите фото штрих-кода."
+            )
+            return
+
+        await _go_to_grams_state(msg, state, info)
+        return
+
+    if msg.photo:
+        photo = msg.photo[-1]
+
+        buf = BytesIO()
+        await msg.bot.download(photo.file_id, destination=buf)
+        img_bytes = buf.getvalue()
+
+        barcode = decode_barcode_from_image_bytes(img_bytes)
+        if not barcode:
+            await msg.answer(
+                "Не смог распознать штрих-код 😕\n"
+                "Попробуйте другое фото: ближе, ровнее, без бликов, чтобы код был резкий."
+            )
+            return
+
+        info = await fetch_food_by_barcode(barcode)
+        if not info:
+            await msg.answer(
+                f"Штрих-код: `{barcode}`\n"
+                "Продукт не найден в OpenFoodFacts RU или нет калорийности на 100 г.\n"
+                "Попробуйте другой продукт/фото или отправьте название текстом.",
+                parse_mode="Markdown",
+            )
+            return
+
+        await _go_to_grams_state(msg, state, info)
+        return
+
+    await msg.answer("Нужно прислать *текст* (название еды) или *фото* со штрих-кодом.", parse_mode="Markdown")
 
 
 @dp.message(FoodFSM.grams)
