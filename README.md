@@ -2,6 +2,6 @@
 
 ## ПЕРЕМЕННЫЕ
 
-- `TELEGRAM_BOT_TOKEN` (required)
-- `OPENWEATHER_API_KEY` (optional, for temperature-based water adjustment)
-- `DATA_PATH` (optional, default `data.json`)
+- `TELEGRAM_BOT_TOKEN` (необходимо)
+- `OPENWEATHER_API_KEY` (опционально, для потребления воды в зависимости от температуры)
+- `DATA_PATH` (опционально, по умолчанию `data.json`)

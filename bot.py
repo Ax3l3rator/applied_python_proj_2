@@ -173,12 +173,9 @@ async def fetch_food_kcal_per_100g(query: str) -> Optional[dict[str, Any]]:
         async with aiohttp.ClientSession() as session:
             async with session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as r:
                 if r.status != 200:
-                    print("ошибочка")
                     return None
                 data = await r.json()
     except Exception as e:
-        print("ошибка")
-        print(e)
         return None
 
     products = data.get("products") or []
@@ -186,17 +183,14 @@ async def fetch_food_kcal_per_100g(query: str) -> Optional[dict[str, Any]]:
         nutr = p.get("nutriments") or {}
         kcal = nutr.get("energy-kcal_100g")
         if kcal is None:
-            print("не подошло")
             continue
         try:
-            print("не парсится")
             kcal = float(kcal)
         except Exception:
             continue
         name = (p.get("product_name") or "").strip() or query
         brand = (p.get("brands") or "").strip() or None
         return {"name": name, "kcal_per_100g": kcal, "brand": brand}
-
     return None
 
 
@@ -420,7 +414,6 @@ async def cmd_log_food(msg: Message, command: CommandObject, state: FSMContext):
     query = command.args.strip()
     info = await fetch_food_kcal_per_100g(query)
     if not info:
-        print(info)
         await msg.answer("Не смог найти калорийность. Попробуйте другой запрос (лучше на английском или бренд).")
         return
 
