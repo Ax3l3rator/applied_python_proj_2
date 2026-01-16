@@ -14,22 +14,39 @@
 ### Работа бота
 
 Старт
+
 ![alt text](image-2.png)
+
 Попытка что-то сделать до профиля
+
 ![alt text](image-3.png)
+
 Создание профиля
+
 ![alt text](image-4.png)
+
 Добавление воды
+
 ![alt text](image-5.png)
+
 Добавление тренировки
+
 ![alt text](image-6.png)
+
 Добавление еды
+
 ![alt text](image-7.png)
+
 Добавление еды картинкой
+
 ![alt text](image-8.png)
+
 Получение текущего статуса
+
 ![alt text](image-9.png)
+
 Обнуление статистики
+
 ![alt text](image-10.png)
 
 ## Дополнительная фича
